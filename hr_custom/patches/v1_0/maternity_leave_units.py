@@ -11,7 +11,7 @@ def execute():
             frappe.throw(_("Both maternity leave types exist. Review them before renaming."))
         if frappe.db.get_value("Leave Type", original, "custom_leave_unit") != "Days":
             frappe.throw(_("The existing Maternity Leave must be measured in days."))
-        frappe.rename_doc("Leave Type", original, days, ignore_permissions=True)
+        frappe.rename_doc("Leave Type", original, days)
         frappe.db.set_value("Leave Type", days, "leave_type_name", days)
     if not frappe.db.exists("Leave Type", days):
         return
