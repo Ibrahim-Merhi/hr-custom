@@ -14,6 +14,7 @@ frappe.ui.form.on("Yearly Leave Allocation", {
     frm.set_value("to_date", `${frm.doc.allocation_year}-12-31`);
   },
   refresh(frm) {
+    clearTimeout(frm.allocation_status_timer);
     enable_employee_grid_search(frm);
     if (frm.doc.docstatus === 1) show_allowance_status(frm);
     frm.fields_dict.allocations?.grid?.wrapper?.addClass("yla-inline-grid");
@@ -44,7 +45,7 @@ frappe.ui.form.on("Yearly Leave Allocation", {
     }
     if (frm.doc.status === "Processing") {
       frm.dashboard.set_headline_alert(__("Standard Leave Allocations are being generated in the background."), "blue");
-      setTimeout(() => frm.reload_doc(), 5000);
+      watch_allocation_status(frm, frm.doc.name);
     }
   }
 });
@@ -69,6 +70,22 @@ async function show_allowance_status(frm) {
     if (row.grid === grid) paint();
   });
   paint();
+}
+
+function watch_allocation_status(frm, name) {
+  frm.allocation_status_timer = setTimeout(async () => {
+    if (cur_frm !== frm || frm.doc.name !== name || frm.doc.status !== "Processing") return;
+    const {message} = await frappe.db.get_value(frm.doctype, name, "status");
+    if (cur_frm !== frm || frm.doc.name !== name) return;
+    if (message.status === "Processing" || frm.is_dirty()) {
+      watch_allocation_status(frm, name);
+      return;
+    }
+    await frm.reload_doc();
+    if (frm.doc.status === "Completed") {
+      frappe.show_alert({message: __("Allocations updated successfully"), indicator: "green"});
+    }
+  }, 5000);
 }
 
 function yearly_action(frm, action, args = {}) {
@@ -140,7 +157,9 @@ async function call_action(frm, method) {
   frm.refresh_fields(["employees", "allocations", "total_employees", "total_allocations", "status"]);
   frm.fields_dict.employees?.grid?.refresh();
   frm.fields_dict.allocations?.grid?.refresh();
-  frappe.show_alert({ message: __("Updated successfully"), indicator: "green" });
+  if (frm.doc.status === "Completed") {
+    frappe.show_alert({ message: __("Allocations updated successfully"), indicator: "green" });
+  }
   return response.message;
 }
 
