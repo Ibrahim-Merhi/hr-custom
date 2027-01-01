@@ -25,6 +25,15 @@ class YearlyLeaveAllocation(Document):
         enqueue_generation(self.name)
 
     def on_update_after_submit(self):
+        previous = self.get_doc_before_save()
+        for field in ("employees", "allocations"):
+            current = {row.name: row for row in self.get(field)}
+            if any(row.name not in current or current[row.name].employee != row.employee for row in previous.get(field)):
+                frappe.throw(_("Keep existing rows and use Exclude to remove eligibility."))
+        if len({row.employee for row in self.employees}) != len(self.employees):
+            frappe.throw(_("Each employee must appear only once."))
+        if self.get_doc_before_save().status == "Processing":
+            frappe.throw(_("Wait until allocation processing finishes."))
         if not {"HR Manager", "System Manager"}.intersection(frappe.get_roles()):
             frappe.throw(_("Only an HR Manager can change submitted leave allocations."), frappe.PermissionError)
         validate_master(self, strict=True)
@@ -38,24 +47,123 @@ class YearlyLeaveAllocation(Document):
         self.status = "Cancelled"
 
 
+@frappe.whitelist()
+def employee_allocation_status(name):
+    doc = frappe.get_doc("Yearly Leave Allocation", name)
+    doc.check_permission("read")
+    links = [row.standard_leave_allocation for row in doc.allocations if row.standard_leave_allocation]
+    allocations = {a.name: a for a in frappe.get_all("Leave Allocation",
+        filters={"name": ["in", links or [""]], "docstatus": 1},
+        fields=["name", "employee", "leave_type", "from_date", "to_date", "new_leaves_allocated",
+                "custom_yearly_leave_allocation"])}
+    result = {}
+    for emp in doc.employees:
+        rows = [row for row in doc.allocations if row.employee == emp.employee and flt(row.allocated_amount) > 0]
+        count = 0
+        for row in rows:
+            allocation = allocations.get(row.standard_leave_allocation)
+            if (allocation and allocation.employee == row.employee and allocation.leave_type == row.leave_type
+                    and allocation.from_date == getdate(row.from_date) and allocation.to_date == getdate(row.to_date)
+                    and getdate(doc.from_date) <= allocation.from_date <= allocation.to_date <= getdate(doc.to_date)
+                    and allocation.custom_yearly_leave_allocation in (None, "", doc.name)
+                    and flt(allocation.new_leaves_allocated, 2) == flt(row.allocated_amount, 2)):
+                count += 1
+        if any(row.allocation_status == "Failed" for row in doc.allocations if row.employee == emp.employee):
+            label, color = "Failed", "red"
+        elif emp.exclude_from_allocation:
+            label, color = "Excluded", "gray"
+        elif not rows:
+            label, color = "No allowance", "gray"
+        elif count == len(rows):
+            label, color = "Created", "green"
+        elif doc.status == "Processing":
+            label, color = "Processing", "blue"
+        else:
+            label, color = "Needs update", "orange"
+        result[emp.employee] = dict(label=label, color=color, count=count, total=len(rows))
+    return result
+
+
+@frappe.whitelist()
+def new_employees(name):
+    doc = frappe.get_doc("Yearly Leave Allocation", name)
+    doc.check_permission("write")
+    if doc.docstatus != 1 or doc.status == "Processing" or not {"HR Manager", "System Manager"}.intersection(frappe.get_roles()):
+        frappe.throw(_("This allocation is unavailable for changes."), frappe.PermissionError)
+    return _eligible_employees(doc)
+
+
+def _eligible_employees(doc):
+    filters = {"company": ["in", get_allowed_companies(doc)], "status": "Active"}
+    if frappe.get_meta("Employee").has_field("custom_is_payroll_identity"):
+        filters["custom_is_payroll_identity"] = 0
+    for field in ("branch", "department", "employment_type", "designation"):
+        value = doc.get(f"filter_{field}")
+        if value:
+            filters[field] = value
+    existing = {row.employee for row in doc.employees + doc.allocations}
+    rows = frappe.get_list("Employee", filters=filters, fields=["name", "employee_name", "attendance_device_id", "department", "branch", "designation", "employment_type", "status", "date_of_joining"], order_by="employee_name asc", limit_page_length=0)
+    return [row for row in rows if row.name not in existing and getdate(row.date_of_joining) <= getdate(doc.to_date)]
+
+
 @frappe.whitelist(methods=["POST"])
 def generate_employees(name):
     doc = frappe.get_doc("Yearly Leave Allocation", name)
     doc.check_permission("write")
     if doc.docstatus:
         frappe.throw(_("Employees can only be generated in Draft."))
-    filters = {"company": ["in", get_allowed_companies(doc)], "status": "Active"}
-    for field in ("branch", "department", "employment_type", "designation"):
-        value = doc.get(f"filter_{field}")
-        if value:
-            filters[field] = value
-    existing = {row.employee for row in doc.employees}
-    rows = frappe.get_all("Employee", filters=filters, fields=["name", "employee_name", "attendance_device_id", "department", "branch", "designation", "employment_type", "status"], order_by="employee_name asc")
+    rows = _eligible_employees(doc)
     for row in rows:
-        if row.name not in existing:
-            doc.append("employees", {"employee": row.name, "employee_name": row.employee_name, "attendance_device_id": row.attendance_device_id, "department": row.department, "branch": row.branch, "designation": row.designation, "employment_type": row.employment_type, "employee_status": row.status, "is_active": 1})
+        doc.append("employees", {"employee": row.name, "employee_status": row.status, "is_active": 1})
     doc.save()
-    return {"added": len(rows) - len(existing.intersection({r.name for r in rows})), "total": len(doc.employees)}
+    return {"added": len(rows), "total": len(doc.employees)}
+
+
+@frappe.whitelist(methods=["POST"])
+def add_employees(name, employees):
+    frappe.db.sql("select name from `tabYearly Leave Allocation` where name=%s for update", name)
+    selected = set(frappe.parse_json(employees))
+    rows = [row for row in new_employees(name) if row.name in selected]
+    if not selected or len(rows) != len(selected):
+        frappe.throw(_("Refresh the employee list and select eligible employees."))
+    doc = frappe.get_doc("Yearly Leave Allocation", name)
+    types = {row.leave_type: row.leave_unit for row in doc.allocations}
+    for row in rows:
+        doc.append("employees", {"employee": row.name, "employee_name": row.employee_name, "attendance_device_id": row.attendance_device_id, "department": row.department, "branch": row.branch, "designation": row.designation, "employment_type": row.employment_type, "employee_status": row.status, "is_active": 1})
+        for kind, unit in sorted(types.items()):
+            doc.append("allocations", {"employee": row.name, "employee_name": row.employee_name,
+                "leave_type": kind, "leave_unit": unit, "allocated_amount": 0,
+                "from_date": max(getdate(doc.from_date), getdate(row.date_of_joining)),
+                "to_date": doc.to_date, "allocation_status": "Pending"})
+    doc.save()
+    return {"added": len(rows)}
+
+
+@frappe.whitelist(methods=["POST"])
+def duplicate_next_year(name):
+    source = frappe.get_doc("Yearly Leave Allocation", name)
+    source.check_permission("read")
+    if source.docstatus != 1 or source.status == "Processing":
+        frappe.throw(_("Select a submitted allocation after processing finishes."))
+    year = cint(source.allocation_year) + 1
+    if frappe.db.exists(source.doctype, {"company": source.company, "allocation_year": year, "docstatus": ["<", 2]}):
+        frappe.throw(_("An allocation already exists for this company and year."))
+    doc = frappe.get_doc({"doctype": source.doctype, "company": source.company, "allocation_year": year,
+                          "from_date": f"{year}-01-01", "to_date": f"{year}-12-31"})
+    for row in source.companies:
+        doc.append("companies", {"company": row.company})
+    for row in source.employees:
+        if frappe.db.get_value("Employee", row.employee, "status") == "Active":
+            doc.append("employees", {"employee": row.employee, "exclude_from_allocation": row.exclude_from_allocation,
+                                    "employee_name": row.employee_name, "attendance_device_id": row.attendance_device_id})
+    active = {row.employee for row in doc.employees}
+    for row in source.allocations:
+        if row.employee in active:
+            doc.append("allocations", {"employee": row.employee, "leave_type": row.leave_type,
+                "allocated_amount": row.allocated_amount, "from_date": doc.from_date,
+                "to_date": doc.to_date, "allocation_status": "Pending"})
+    doc.insert()
+    return doc.name
 
 
 @frappe.whitelist(methods=["POST"])

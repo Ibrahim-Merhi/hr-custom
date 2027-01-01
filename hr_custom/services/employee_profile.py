@@ -60,7 +60,21 @@ def get_employee_leave_history(employee, year):
                                                 half_day=row.half_day, half_day_date=row.half_day_date)
         row.used_in_year = flt(used, 2)
         item["used"] += row.used_in_year
-    return {"requests": requests, "balances": [
+    pending = []
+    if frappe.has_permission("Yearly Leave Allocation", "read"):
+        masters = frappe.get_list("Yearly Leave Allocation", filters={"allocation_year": year, "docstatus": 1},
+                                  fields=["name", "status"], limit_page_length=0)
+        for master in masters:
+            filters = {"parent": master.name, "employee": employee}
+            if frappe.db.exists("Yearly Leave Allocation Employee", {**filters, "exclude_from_allocation": 1}):
+                continue
+            for row in frappe.get_all("Yearly Leave Allocation Detail", filters=filters,
+                                      fields=["leave_type", "allocated_amount", "allocation_status", "standard_leave_allocation"]):
+                if any(a.name == row.standard_leave_allocation for a in totals.get(row.leave_type, {}).get("allocations", [])):
+                    continue
+                pending.append({"name": master.name, "leave_type": row.leave_type, "amount": row.allocated_amount,
+                                "status": row.allocation_status if master.status != "Processing" else master.status})
+    return {"requests": requests, "pending": pending, "balances": [
         {"leave_type": kind, "unit": get_leave_unit(kind), "allocated": flt(item["allocated"], 2),
          "used": flt(item["used"], 2), "remaining": flt(item["allocated"] - item["used"], 2),
          "allocations": item["allocations"]}

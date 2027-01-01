@@ -62,6 +62,14 @@ async function load_leave_year(employee, year, content) {
 			<td><strong>${history_cell(row.remaining)}</strong></td></tr>`),
 		__("No leave balances for this year.")
 	));
+	if (message.pending?.length) {
+		content.append($("<h6>").text(__("Yearly allowances without a submitted allocation")));
+		content.append(render_history_table(
+			[__("Yearly Leave Allocation"), __("Leave Type"), __("Allowance"), __("Status")],
+			message.pending.map(row => `<tr><td><a href="/app/yearly-leave-allocation/${encodeURIComponent(row.name)}">${history_cell(row.name)}</a></td>
+				<td>${history_cell(row.leave_type)}</td><td>${history_cell(row.amount)}</td><td>${history_cell(__(row.status))}</td></tr>`), ""
+		));
+	}
 	content.on("click", "button[data-leave-total]", function () {
 		const balance = message.balances[Number(this.dataset.balanceIndex)];
 		const title = `${__(balance.leave_type)} · ${year}`;

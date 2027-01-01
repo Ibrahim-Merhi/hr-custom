@@ -257,7 +257,8 @@ def validate_master(doc, strict=False):
         if conflict: errors.append(_("Row {0}: conflicts with Leave Allocation {1}.").format(index, conflict))
     active_employees = {name for name, employee in employees.items() if employee.status == "Active"}
     doc.total_employees = len({r.employee for r in doc.employees if not r.exclude_from_allocation and r.employee in active_employees})
-    doc.total_allocations = len([r for r in doc.allocations if flt(r.allocated_amount) > 0 and r.employee in active_employees])
+    excluded = {r.employee for r in doc.employees if r.exclude_from_allocation}
+    doc.total_allocations = sum(1 for r in doc.allocations if flt(r.allocated_amount) > 0 and r.employee in active_employees - excluded)
     if doc.docstatus == 0 and not errors:
         doc.status = "Ready" if doc.total_allocations else "Draft"
     if strict and errors:
@@ -282,13 +283,41 @@ def generate_standard_allocations(name):
             fields=["name", "company", "status"],
         )
     }
+    excluded = {r.employee for r in doc.employees if r.exclude_from_allocation}
     for row in doc.allocations:
         employee = employee_details.get(row.employee)
+        if row.standard_leave_allocation:
+            linked = frappe.db.get_value("Leave Allocation", row.standard_leave_allocation,
+                ["employee", "leave_type", "from_date", "to_date", "custom_yearly_leave_allocation"], as_dict=True)
+            if linked and (linked.employee != row.employee or linked.leave_type != row.leave_type
+                           or linked.from_date != getdate(row.from_date) or linked.to_date != getdate(row.to_date)
+                           or linked.custom_yearly_leave_allocation not in (None, "", doc.name)):
+                row.standard_leave_allocation = None
+                frappe.db.set_value(row.doctype, row.name, "standard_leave_allocation", None)
+                frappe.db.commit()
+        if getdate(row.from_date) < getdate(doc.from_date) or getdate(row.to_date) > getdate(doc.to_date):
+            failed += 1
+            frappe.db.set_value(row.doctype, row.name, {"allocation_status": "Failed",
+                "error_message": _("The allowance dates fall outside the yearly period.")})
+            continue
         if not employee or employee.status != "Active":
             frappe.db.set_value(row.doctype, row.name, {"allocation_status": "Skipped", "error_message": _("Employee is not active.")})
             continue
-        if flt(row.allocated_amount) <= 0:
-            frappe.db.set_value(row.doctype, row.name, {"allocation_status": "Skipped", "error_message": ""})
+        if row.employee in excluded or flt(row.allocated_amount) <= 0:
+            try:
+                if row.standard_leave_allocation:
+                    linked = frappe.get_doc("Leave Allocation", row.standard_leave_allocation)
+                    if linked.docstatus == 1:
+                        if linked.get("custom_yearly_leave_allocation") != doc.name:
+                            frappe.throw(_("Review the separately linked allocation before excluding this employee."))
+                        linked.cancel()
+                frappe.db.set_value(row.doctype, row.name, {"allocation_status": "Skipped", "error_message": ""})
+                frappe.db.commit()
+            except Exception as error:
+                frappe.db.rollback()
+                failed += 1
+                frappe.db.set_value(row.doctype, row.name, {"allocation_status": "Failed", "error_message": str(error)[:500]})
+                frappe.db.commit()
             continue
         try:
             if row.standard_leave_allocation and frappe.db.exists("Leave Allocation", row.standard_leave_allocation):
@@ -332,7 +361,7 @@ def generate_standard_allocations(name):
             frappe.db.set_value(row.doctype, row.name, {"allocation_status":"Failed", "error_message":str(error)[:500]})
             frappe.log_error(traceback.format_exc(), f"Yearly Leave Allocation {name}: {row.employee} / {row.leave_type}")
         frappe.db.commit()
-    status = "Completed" if success and not failed else "Partially Completed" if success else "Failed"
+    status = "Completed" if not failed else "Partially Completed" if success else "Failed"
     frappe.db.set_value("Yearly Leave Allocation", name, {"status":status, "successful_allocations":success, "failed_allocations":failed, "allocation_generated":1 if success else 0})
     frappe.db.commit()
 
@@ -342,6 +371,8 @@ def cancel_generated_allocations(doc):
     for row in doc.allocations:
         if not row.standard_leave_allocation or not frappe.db.exists("Leave Allocation", row.standard_leave_allocation): continue
         allocation = frappe.get_doc("Leave Allocation", row.standard_leave_allocation)
+        if allocation.get("custom_yearly_leave_allocation") != doc.name:
+            continue
         if allocation.docstatus == 1:
             try: allocation.cancel()
             except Exception as error: blockers.append(f"{allocation.name}: {error}")

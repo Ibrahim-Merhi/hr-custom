@@ -20,7 +20,7 @@
   {"fieldname":"successful_allocations","label":"Successful Allocations","fieldtype":"Int","read_only":1},
   {"fieldname":"failed_allocations","label":"Failed Allocations","fieldtype":"Int","read_only":1},
   {"fieldname":"allocation_generated","label":"Allocations Generated","fieldtype":"Check","read_only":1},
-  {"fieldname":"employees","label":"Employees","fieldtype":"Table","options":"Yearly Leave Allocation Employee"},
+  {"fieldname":"employees","label":"Employees","fieldtype":"Table","options":"Yearly Leave Allocation Employee","allow_on_submit":1},
   {"fieldname":"allocations","label":"Leave Allowances","fieldtype":"Table","options":"Yearly Leave Allocation Detail","allow_on_submit":1}
  ],
  "permissions":[

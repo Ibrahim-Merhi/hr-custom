@@ -9,7 +9,7 @@
   {"fieldname":"allocated_amount","label":"Allocated Amount","fieldtype":"Float","precision":2,"reqd":1,"in_list_view":1,"columns":2,"allow_on_submit":1},
   {"fieldname":"from_date","label":"From Date","fieldtype":"Date","reqd":1},
   {"fieldname":"to_date","label":"To Date","fieldtype":"Date","reqd":1},
-  {"fieldname":"standard_leave_allocation","label":"Standard Leave Allocation","fieldtype":"Link","options":"Leave Allocation","read_only":1},
+  {"fieldname":"standard_leave_allocation","label":"Standard Leave Allocation","fieldtype":"Link","options":"Leave Allocation","read_only":1,"no_copy":1},
   {"fieldname":"allocation_status","label":"Status","fieldtype":"Select","options":"Pending\nCreated\nSubmitted\nFailed\nSkipped\nCancelled","default":"Pending","read_only":1,"in_list_view":1,"columns":1},
   {"fieldname":"error_message","label":"Failure Reason","fieldtype":"Small Text","read_only":1,"in_list_view":1,"columns":3},
   {"fieldname":"legacy_employee_code","label":"Legacy Employee Code","fieldtype":"Data"},

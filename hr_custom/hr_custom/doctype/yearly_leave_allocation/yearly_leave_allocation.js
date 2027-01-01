@@ -15,22 +15,32 @@ frappe.ui.form.on("Yearly Leave Allocation", {
   },
   refresh(frm) {
     enable_employee_grid_search(frm);
+    if (frm.doc.docstatus === 1) show_allowance_status(frm);
     frm.fields_dict.allocations?.grid?.wrapper?.addClass("yla-inline-grid");
     if (frm.doc.docstatus === 0 && !frm.is_new()) {
-      frm.add_custom_button(__("Generate Employees"), () => call_action(frm, "generate_employees"), __("Prepare"));
-      frm.add_custom_button(__("Generate Allowances"), () => call_action(frm, "generate_allowances"), __("Prepare"));
-      frm.add_custom_button(__("Link Existing Allocations"), () => link_existing(frm), __("Prepare"));
-      frm.add_custom_button(__("Consolidate Duplicate Rows"), () => consolidate_duplicates(frm), __("Prepare"));
-      frm.add_custom_button(__("Copy Previous Year"), () => call_action(frm, "copy_previous_year"), __("Prepare"));
       frm.add_custom_button(__("Validate & Preview"), () => preview(frm));
     }
     if (frm.doc.docstatus === 1 && ["Failed", "Partially Completed"].includes(frm.doc.status)) {
-      frm.add_custom_button(__("Retry Failed Allocations"), () => call_action(frm, "hr_custom.services.yearly_leave_allocation.retry_generation"));
       frm.add_custom_button(__("View Failed Reasons"), () => show_failed_reasons(frm));
     }
-    if (frm.doc.docstatus === 1) {
-      frm.add_custom_button(__("New Employee Allocation"), () => new_employee_allocation(frm), __("Adjustments"));
-      frm.dashboard.set_headline_alert(__("Allocated amounts may be adjusted here by HR Manager. Changes update the submitted Leave Allocation and its ledger. Use New Employee Allocation for mid-year hires."), "blue");
+    if (frm.doc.docstatus === 1 && frm.doc.status !== "Processing" &&
+        (frappe.user.has_role("HR Manager") || frappe.user.has_role("System Manager"))) {
+      frm.fields_dict.employees.grid.cannot_add_rows = true;
+      frm.fields_dict.employees.grid.cannot_delete_rows = true;
+      frm.fields_dict.employees.grid.refresh();
+      frm.add_custom_button(__("Fetch New Employees"), () => fetch_new_employees(frm));
+      {
+        frm.add_custom_button(__("Update Allocations"), () => {
+          if (frm.is_dirty()) return frappe.msgprint(__("Save your changes first. Saving starts allocation processing automatically."));
+          frappe.confirm(__("Recheck the linked allocations and generate missing balances for this year?"),
+            () => call_action(frm, "hr_custom.services.yearly_leave_allocation.retry_generation"));
+        });
+      }
+      frm.add_custom_button(__("Duplicate for Next Year"), async () => {
+        const {message} = await yearly_action(frm, "duplicate_next_year");
+        frappe.set_route("Form", frm.doctype, message);
+      });
+      frm.dashboard.set_headline_alert(__("Enter each employee’s allowance and click Update. Excluded employees receive no allowance."), "blue");
     }
     if (frm.doc.status === "Processing") {
       frm.dashboard.set_headline_alert(__("Standard Leave Allocations are being generated in the background."), "blue");
@@ -38,6 +48,63 @@ frappe.ui.form.on("Yearly Leave Allocation", {
     }
   }
 });
+
+async function show_allowance_status(frm) {
+  const doc = frm.doc;
+  const {message} = await yearly_action(frm, "employee_allocation_status");
+  if (frm.doc !== doc || frm.is_dirty()) return;
+  const grid = frm.fields_dict.employees.grid;
+  function paint() {
+    for (const row of grid.grid_rows) {
+      const status = message[row.doc.employee];
+      if (!status) continue;
+      const cell = row.columns.employee_name || row.columns.employee;
+      if (!cell) continue;
+      cell.find(".yla-status").remove();
+      cell.append($("<span>").addClass("yla-status indicator-pill " + status.color)
+        .text(__(status.label) + (status.total ? ` ${status.count}/${status.total}` : "")));
+    }
+  }
+  $(frm.wrapper).off("grid-row-render.yla").on("grid-row-render.yla", (_, row) => {
+    if (row.grid === grid) paint();
+  });
+  paint();
+}
+
+function yearly_action(frm, action, args = {}) {
+  return frappe.call({
+    method: "hr_custom.hr_custom.doctype.yearly_leave_allocation.yearly_leave_allocation." + action,
+    args: {name: frm.doc.name, ...args}, type: "POST", freeze: true
+  });
+}
+
+async function fetch_new_employees(frm) {
+  if (frm.is_dirty()) return frappe.msgprint(__("Save your changes first."));
+  const {message: employees} = await yearly_action(frm, "new_employees");
+  if (!employees.length) return frappe.msgprint(__("No new eligible employees found."));
+  const dialog = new frappe.ui.Dialog({
+    title: __("Fetch New Employees"), size: "large",
+    fields: [{fieldtype: "HTML", fieldname: "preview"}],
+    primary_action_label: __("Add Selected Employees"),
+    async primary_action() {
+      const selected = list.find("input:checked").map((_, input) => input.value).get();
+      if (!selected.length) return frappe.msgprint(__("Select at least one employee."));
+      await yearly_action(frm, "add_employees", {employees: JSON.stringify(selected)});
+      dialog.hide();
+      await frm.reload_doc();
+    }
+  });
+  const list = dialog.fields_dict.preview.$wrapper;
+  list.append($("<p>").text(__("New allowances start at zero. Enter amounts after adding employees.")));
+  for (const employee of employees) {
+    const row = $('<div class="d-flex justify-content-between align-items-center border-bottom py-2">');
+    const label = $("<label>").append($('<input type="checkbox" checked>').val(employee.name));
+    label.append(document.createTextNode(`  ${employee.employee_name} · ${employee.name}`));
+    row.append(label, $('<button type="button" class="btn btn-default btn-sm">').text(__("Remove")).on("click", () => row.remove()));
+    list.append(row);
+  }
+  dialog.show();
+}
 
 function enable_employee_grid_search(frm) {
   const grid = frm.fields_dict.employees?.grid;

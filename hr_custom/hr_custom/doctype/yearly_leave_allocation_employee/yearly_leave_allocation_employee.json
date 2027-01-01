@@ -11,7 +11,7 @@
   {"fieldname":"employment_type","label":"Employment Type","fieldtype":"Link","options":"Employment Type","read_only":1,"fetch_from":"employee.employment_type"},
   {"fieldname":"employee_status","label":"Employee Status","fieldtype":"Data","read_only":1,"fetch_from":"employee.status","in_list_view":1},
   {"fieldname":"is_active","label":"Active","fieldtype":"Check","read_only":1,"default":"1","hidden":1},
-  {"fieldname":"exclude_from_allocation","label":"Exclude","fieldtype":"Check","default":"0","in_list_view":1},
+  {"fieldname":"exclude_from_allocation","label":"Exclude","fieldtype":"Check","default":"0","in_list_view":1,"allow_on_submit":1},
   {"fieldname":"remarks","label":"Remarks","fieldtype":"Small Text"}
  ]
 }
