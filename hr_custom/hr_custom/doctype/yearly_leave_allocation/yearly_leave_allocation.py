@@ -26,10 +26,9 @@ class YearlyLeaveAllocation(Document):
 
     def on_update_after_submit(self):
         previous = self.get_doc_before_save()
-        for field in ("employees", "allocations"):
-            current = {row.name: row for row in self.get(field)}
-            if any(row.name not in current or current[row.name].employee != row.employee for row in previous.get(field)):
-                frappe.throw(_("Keep existing rows and use Exclude to remove eligibility."))
+        employees = {row.name: row.employee for row in self.employees}
+        if any(employees.get(row.name) != row.employee for row in previous.employees):
+            frappe.throw(_("Keep employee rows and use Exclude only for employees who receive no leave."))
         if len({row.employee for row in self.employees}) != len(self.employees):
             frappe.throw(_("Each employee must appear only once."))
         if self.get_doc_before_save().status == "Processing":
@@ -37,8 +36,35 @@ class YearlyLeaveAllocation(Document):
         if not {"HR Manager", "System Manager"}.intersection(frappe.get_roles()):
             frappe.throw(_("Only an HR Manager can change submitted leave allocations."), frappe.PermissionError)
         validate_master(self, strict=True)
+        current = {row.name: row for row in self.allocations}
+        for old in previous.allocations:
+            if old.name not in current:
+                self.remove_allowance(old)
+            elif current[old.name].employee != old.employee:
+                frappe.throw(_("An existing allowance cannot be transferred to another employee."))
         frappe.db.set_value(self.doctype, self.name, "status", "Processing", update_modified=False)
         enqueue_generation(self.name)
+
+    def remove_allowance(self, row):
+        if not row.standard_leave_allocation:
+            return
+        allocation = frappe.get_doc("Leave Allocation", row.standard_leave_allocation)
+        if allocation.docstatus == 2:
+            return
+        if (allocation.get("custom_yearly_leave_allocation") != self.name
+                or allocation.get("custom_yearly_leave_allocation_detail") != row.name
+                or allocation.employee != row.employee or allocation.leave_type != row.leave_type):
+            frappe.throw(_("Review the separately linked allocation {0} before removing this row.").format(allocation.name))
+        if allocation.docstatus == 0:
+            allocation.delete()
+            return
+        if frappe.db.exists("Leave Application", {
+            "employee": row.employee, "leave_type": row.leave_type, "docstatus": 1,
+            "status": "Approved", "from_date": ["<=", allocation.to_date],
+            "to_date": [">=", allocation.from_date],
+        }):
+            frappe.throw(_("Allocation {0} has approved leave. Review those requests before removing it.").format(allocation.name))
+        allocation.cancel()
 
     def before_cancel(self):
         if self.status == "Processing":
