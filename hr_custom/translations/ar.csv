@@ -368,6 +368,8 @@ Leave request updated and returned to the first approver.,تم تحديث طلب
 You may only edit your own leave request.,يمكنك تعديل طلب الإجازة الخاص بك فقط.
 This leave request can no longer be edited because it is not waiting for an employee approver.,لم يعد من الممكن تعديل طلب الإجازة لأنه ليس بانتظار موافقة معتمد الموظف.
 Add multiple leave types,إضافة أكثر من نوع إجازة
+Maternity Leave - Days,إجازة أمومة - أيام
+Maternity Leave - Hours,إجازة أمومة - ساعات
 Add Period,إضافة فترة
 Remove Period,إزالة الفترة
 Period Starts,تاريخ بدء الفترة

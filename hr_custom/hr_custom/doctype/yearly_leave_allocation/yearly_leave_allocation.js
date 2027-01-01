@@ -3,6 +3,9 @@ frappe.ui.form.on("Yearly Leave Allocation", {
     frappe.dom.set_style(`
       .yla-inline-grid .btn-open-row { display: none !important; }
       .yla-inline-grid .grid-static-col[data-fieldname="allocated_amount"] { cursor: text; }
+      .yla-status-cell { display: flex; align-items: center; gap: 6px; }
+      .yla-status-cell .static-area { min-width: 0; flex: 1; }
+      .yla-status-cell .yla-status { flex-shrink: 0; font-size: 11px; padding: 2px 6px; white-space: nowrap; }
     `);
     frm.set_query("company", () => ({ filters: { is_group: 0 } }));
     frm.set_query("company", "companies", () => ({ filters: { is_group: 0 } }));
@@ -59,8 +62,9 @@ async function show_allowance_status(frm) {
     for (const row of grid.grid_rows) {
       const status = message[row.doc.employee];
       if (!status) continue;
-      const cell = row.columns.employee_name || row.columns.employee;
+      const cell = row.columns.employee_status;
       if (!cell) continue;
+      cell.addClass("yla-status-cell");
       cell.find(".yla-status").remove();
       cell.append($("<span>").addClass("yla-status indicator-pill " + status.color)
         .text(__(status.label) + (status.total ? ` ${status.count}/${status.total}` : "")));

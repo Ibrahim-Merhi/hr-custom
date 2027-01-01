@@ -153,6 +153,12 @@ def add_employees(name, employees):
     if not selected or len(rows) != len(selected):
         frappe.throw(_("Refresh the employee list and select eligible employees."))
     doc = frappe.get_doc("Yearly Leave Allocation", name)
+    append_new_employees(doc, rows)
+    doc.save()
+    return {"added": len(rows)}
+
+
+def append_new_employees(doc, rows):
     types = {row.leave_type: row.leave_unit for row in doc.allocations}
     for row in rows:
         doc.append("employees", {"employee": row.name, "employee_name": row.employee_name, "attendance_device_id": row.attendance_device_id, "department": row.department, "branch": row.branch, "designation": row.designation, "employment_type": row.employment_type, "employee_status": row.status, "is_active": 1})
@@ -161,8 +167,6 @@ def add_employees(name, employees):
                 "leave_type": kind, "leave_unit": unit, "allocated_amount": 0,
                 "from_date": max(getdate(doc.from_date), getdate(row.date_of_joining)),
                 "to_date": doc.to_date, "allocation_status": "Pending"})
-    doc.save()
-    return {"added": len(rows)}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -178,16 +182,21 @@ def duplicate_next_year(name):
                           "from_date": f"{year}-01-01", "to_date": f"{year}-12-31"})
     for row in source.companies:
         doc.append("companies", {"company": row.company})
+    for field in ("branch", "department", "employment_type", "designation"):
+        doc.set(f"filter_{field}", source.get(f"filter_{field}"))
+    eligible = {row.name: row for row in _eligible_employees(doc)}
     for row in source.employees:
-        if frappe.db.get_value("Employee", row.employee, "status") == "Active":
+        if row.employee in eligible:
+            employee = eligible[row.employee]
             doc.append("employees", {"employee": row.employee, "exclude_from_allocation": row.exclude_from_allocation,
-                                    "employee_name": row.employee_name, "attendance_device_id": row.attendance_device_id})
+                                    "employee_name": employee.employee_name, "attendance_device_id": employee.attendance_device_id})
     active = {row.employee for row in doc.employees}
     for row in source.allocations:
         if row.employee in active:
             doc.append("allocations", {"employee": row.employee, "leave_type": row.leave_type,
                 "allocated_amount": row.allocated_amount, "from_date": doc.from_date,
                 "to_date": doc.to_date, "allocation_status": "Pending"})
+    append_new_employees(doc, [employee for key, employee in eligible.items() if key not in active])
     doc.insert()
     return doc.name
 

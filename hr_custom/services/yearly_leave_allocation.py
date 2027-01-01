@@ -389,6 +389,15 @@ def retry_generation(name):
     if not {"HR Manager", "System Manager"}.intersection(frappe.get_roles()):
         frappe.throw(_("Only HR Managers can update allocations."), frappe.PermissionError)
     repair_copied_periods(doc)
+    validate_master(doc, strict=True)
+    for row in doc.employees:
+        frappe.db.set_value(row.doctype, row.name, {
+            "employee_status": row.employee_status, "is_active": row.is_active,
+            "exclude_from_allocation": row.exclude_from_allocation,
+        })
+    frappe.db.set_value(doc.doctype, doc.name, {
+        "total_employees": doc.total_employees, "total_allocations": doc.total_allocations,
+    })
     frappe.db.set_value(doc.doctype, doc.name, "status", "Processing")
     enqueue_generation(name)
 
