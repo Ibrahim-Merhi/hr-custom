@@ -383,10 +383,38 @@ def cancel_generated_allocations(doc):
 
 @frappe.whitelist(methods=["POST"])
 def retry_generation(name):
+    frappe.db.sql("select name from `tabYearly Leave Allocation` where name=%s for update", name)
     doc = frappe.get_doc("Yearly Leave Allocation", name); doc.check_permission("submit")
     if doc.docstatus != 1 or doc.status == "Processing": frappe.throw(_("This document cannot be retried now."))
+    if not {"HR Manager", "System Manager"}.intersection(frappe.get_roles()):
+        frappe.throw(_("Only HR Managers can update allocations."), frappe.PermissionError)
+    repair_copied_periods(doc)
     frappe.db.set_value(doc.doctype, doc.name, "status", "Processing")
     enqueue_generation(name)
+
+
+def repair_copied_periods(doc):
+    year = cint(doc.allocation_year)
+    start, end = getdate(doc.from_date), getdate(doc.to_date)
+    if (str(start), str(end)) != (f"{year}-01-01", f"{year}-12-31"):
+        return
+    previous = (f"{year - 1}-01-01", f"{year - 1}-12-31")
+    copied = [row for row in doc.allocations if (str(row.from_date), str(row.to_date)) == previous]
+    if not copied:
+        return
+    for row in copied:
+        row.from_date, row.to_date = start, end
+        row.standard_leave_allocation = None
+        row.allocation_status = "Pending"
+        row.error_message = None
+    validate_master(doc, strict=True)
+    for row in copied:
+        frappe.db.set_value(row.doctype, row.name, {
+            "from_date": start, "to_date": end, "standard_leave_allocation": None,
+            "allocation_status": "Pending", "error_message": None,
+        })
+    doc.add_comment("Comment", _("Corrected {0} copied allowance periods from {1} to {2}.").format(
+        len(copied), year - 1, year))
 
 
 @frappe.whitelist(methods=["POST"])
